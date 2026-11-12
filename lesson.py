@@ -18,11 +18,11 @@ def load_stations():
 
 df = load_stations()
 with st.sidebar:
+
+    left, right = st.columns(2)
     borough = st.selectbox("Borough", sorted(df.borough.unique()))
+    selection = df[df.borough == borough]
 
-selection = df[df.borough == borough]
-
-left, right = st.columns(2)
 left.metric("Stations", len(selection))
 right.metric("Mean trips per day", round(selection.trips_per_day.mean(), 1))
 
@@ -35,3 +35,10 @@ with table_tab:
     st.dataframe(selection)
 
 st.caption(f"This script last ran at {pd.Timestamp.now():%H:%M:%S}")
+
+st.session_state.setdefault("clicks", 0)
+if st.button("Count me"):
+    st.session_state.clicks += 1
+    if st.button("Reset"):
+        st.session_state.clicks = 0
+st.write("Clicks:", st.session_state.clicks)
