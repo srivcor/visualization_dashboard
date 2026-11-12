@@ -1,31 +1,37 @@
 """Session 8: type here while you follow the guide. Start the app once with:
 
-    streamlit run lesson.py
+    py -m streamlit run lesson.py 
 
 Then save this file with Ctrl+S, and the page updates by itself.
 """
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+import time
 
 st.title("City Bike Stations")
-df = pd.read_csv("data/stations.csv")
-st.dataframe(df.head())
-"""st.metric("Stations", len(df))
-average_trips_per_day = round(sum(df["trips_per_day"]) / len(df), 1)
-st.metric("Trips per day", average_trips_per_day)
-st.metric("Mean trips per day", round(df.trips_per_day.mean(), 1))"""
+@st.cache_data
+def load_stations():
+    time.sleep(2)  # pretend the file is large
+    return pd.read_csv("data/stations.csv")
 
-borough = st.selectbox("Borough", sorted(df.borough.unique()))
+
+df = load_stations()
+with st.sidebar:
+    borough = st.selectbox("Borough", sorted(df.borough.unique()))
+
 selection = df[df.borough == borough]
 
-st.metric("Stations", len(selection))
-st.metric("Mean trips per day", round(selection.trips_per_day.mean(), 1), 
-    delta = (round(selection.trips_per_day.mean() - df.trips_per_day.mean(), 1)))
-
-fig = px.box(df, y="trips_per_day", title="Distribution of trips per day")
-st.plotly_chart(fig)
+left, right = st.columns(2)
+left.metric("Stations", len(selection))
+right.metric("Mean trips per day", round(selection.trips_per_day.mean(), 1))
 
 fig = px.histogram(selection, x="trips_per_day", nbins=40)
-fig.add_vline(x=df.trips_per_day.mean(), line_dash="dash")
-st.plotly_chart(fig)
+
+chart_tab, table_tab = st.tabs(["Chart", "Table"])
+with chart_tab:
+    st.plotly_chart(fig)
+with table_tab:
+    st.dataframe(selection)
+
+st.caption(f"This script last ran at {pd.Timestamp.now():%H:%M:%S}")
