@@ -16,6 +16,16 @@ from pieces.base.theme import apply_theme, COLORS, DIVERGING
 
 st.set_page_config(page_title="Can Money Buy Olympic Medals?", layout="wide")
 apply_theme()
+# Compact page so the first three charts fit on screen: less padding, smaller headings and metrics
+st.markdown("""
+<style>
+.block-container, [data-testid="stMainBlockContainer"] {padding-top: 3.5rem; padding-bottom: 1rem;}  /* clears Streamlit's top toolbar */
+h1 {font-size: 1.8rem !important; padding: 0 0 0.25rem 0 !important;}
+h3 {font-size: 1.1rem !important; padding: 0.25rem 0 !important;}
+[data-testid="stMetricValue"] {font-size: 1.4rem;}
+[data-testid="stCaptionContainer"] {margin-top: -0.5rem;}
+</style>
+""", unsafe_allow_html=True)
 GREY = "#b5b4ad"
 
 st.title("Can Money Buy Olympic Medals?")
@@ -138,8 +148,6 @@ def top_bar(table, value, label, n=10, fmt=",.0f", color=COLORS[0]):
     return fig.update_layout(yaxis={"autorange": "reversed"}, height=26 * len(t) + 110, margin={"t": 20})
 
 
-st.caption(f"This script last ran at {pd.Timestamp.now():%H:%M:%S}")
-
 # ---------------------------------------------------------------- filters
 with st.sidebar:
     st.header("Filters")
@@ -170,11 +178,15 @@ totals = medals.groupby("Country Name")[["Medals", "Athletes"]].sum().reset_inde
 share = medals.copy()
 share["Share"] = share.Medals / share.groupby(["Year", "Season"]).Medals.transform("sum")
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Games", len(medals[["Year", "Season"]].drop_duplicates()))
-c2.metric("Countries", medals["Country Name"].nunique())
-c3.metric("Athletes", f"{athletes.ID.nunique():,}")
-c4.metric("Medals", f"{int(medals.Medals.sum()):,}")
+# Summary numbers for the current filters, in the sidebar under the filters (2 × 2 grid)
+with st.sidebar:
+    st.header("In this selection")
+    c1, c2 = st.columns(2)
+    c1.metric("Games", len(medals[["Year", "Season"]].drop_duplicates()))
+    c2.metric("Countries", medals["Country Name"].nunique())
+    c3, c4 = st.columns(2)
+    c3.metric("Athletes", f"{athletes.ID.nunique():,}")
+    c4.metric("Medals", f"{int(medals.Medals.sum()):,}")
 
 
 def no_gdp():
@@ -198,121 +210,144 @@ if len(profile) >= 5:
 
 
 # ---------------------------------------------------------------- 1 & 2
+# ---------------------------------------------------------------- 6 & 7
+
+head, toggle = st.columns([3, 1], vertical_alignment="bottom")
+head.subheader("Where are medals and wealth concentrated?")
+map_measure = toggle.radio("Colour the map by", ["Medals", "GDP"], horizontal=True, key="map_measure",
+                           label_visibility="collapsed")
+
+# Every Olympic country in the filters, with its medal total and average GDP over the selected years
+# (GDP data starts in 1960). Both numbers show on hover whichever measure colours the map.
+world = totals.assign(Code=totals["Country Name"].map(country_codes())).dropna(subset=["Code"])
+gdp = df_GDP[df_GDP.Year.between(max(first, 1960), last)].groupby("Country Name").GDP_bn.mean()
+world["GDP_bn"] = world["Country Name"].map(gdp)
+world["GDP text"] = world.GDP_bn.map(lambda v: "no data for these years" if pd.isna(v) else f"${v:,.0f} billion")
+
+if map_measure == "Medals":
+    shown = world[world.Medals > 0].assign(Log=lambda t: np.log10(t.Medals))
+    scale, title, fmt = "Blues", "Medals", "{:,}"
+    caption = "Colour = total medals. Blank = no medals."
+else:
+    shown = world.dropna(subset=["GDP_bn"]).assign(Log=lambda t: np.log10(t.GDP_bn))
+    scale, title, fmt = "Greens", "Average GDP", "${:,}bn"
+    caption = "Colour = average GDP over the selected years (1960 onward). Blank = no GDP data."
+
+if shown.empty:
+    st.info("No GDP data for these years. Move the year range to 1960 or later.")
+else:
+    fig = px.choropleth(shown, locations="Code", color="Log", hover_name="Country Name",
+                        custom_data=["Medals", "GDP text"], color_continuous_scale=scale)
+    fig.update_traces(hovertemplate="<b>%{hovertext}</b><br>Medals: %{customdata[0]:,.0f}"
+                                    "<br>Average GDP: %{customdata[1]}<extra></extra>")
+    # Log colour scale, labelled in real units
+    top_value = 10 ** shown.Log.max()
+    ticks = [v for v in [1, 10, 100, 1000, 10000, 100000] if v <= top_value]
+    fig.update_coloraxes(colorbar={"title": title, "tickvals": np.log10(ticks),
+                                "ticktext": [fmt.format(v) for v in ticks]})
+    # Centre on the Greenwich meridian (longitude 0) and show the whole world, like a standard world map
+    fig.update_geos(showframe=False, projection_type="natural earth", showcountries=True, countrycolor="white",
+                    projection_rotation={"lon": 0, "lat": 0, "roll": 0}, center={"lon": 0, "lat": 0},
+                    lonaxis_range=[-180, 180], fitbounds=False)
+    fig.update_layout(height=380, margin={"t": 0, "b": 0, "l": 0, "r": 0})
+    show(fig)
+    st.caption(caption + " Log scale, so smaller countries stay visible next to the biggest. "
+            "Hover to see both medals and GDP.")
+
+# ---------------------------------------------------------------- 2
+# ---------------------------------------------------------------- 6 & 7
 left, right = st.columns(2)
 with left:
-    st.subheader("Which countries have the highest GDP?")
-    gdp = df_GDP[df_GDP.Year.between(max(first, 1960), last)
-                & df_GDP["Country Name"].isin(df_medals["Country Name"])]
-    if gdp.empty:
-        st.info("No GDP data for these years. Move the year range to 1960 or later.")
-    else:
-        order = gdp.groupby("Country Name").GDP_bn.median().nlargest(8).index.tolist()
-        top = gdp[gdp["Country Name"].isin(order)].sort_values("Year")
-        legend = (top[top.Year == top.Year.max()].sort_values("GDP_bn", ascending=False)["Country Name"].tolist()
-                or order)
-        fig = px.line(top, x="Year", y="GDP_bn", color="Country Name",
-                    category_orders={"Country Name": legend},
-                    labels={"GDP_bn": "GDP (US$ billions)", "Country Name": ""})
-        fig.update_traces(line_width=2,
-                        hovertemplate="%{x} %{fullData.name}: $%{y:,.0f}bn<extra></extra>")
-        fig.update_layout(height=450, margin={"t": 20}, hovermode="x unified",
-                        yaxis_tickprefix="$", yaxis_tickformat=",.0f")
+    st.subheader("Which countries have the highest Olympic medal-to-GDP ratio, and how do the biggest winners compare?")
+    if not no_gdp():
+        per = both.groupby("Country Name").agg(Medals=("Medals", "sum"), GDP_bn=("GDP_bn", "mean")).reset_index()
+        per["Ratio"] = per.Medals / (per.GDP_bn / 100)
+
+        # Countries in the chart: the 10 highest ratios and the 10 with the most medals
+        top_ratio = set(per.nlargest(10, "Ratio")["Country Name"])
+        top_medals = set(per.nlargest(10, "Medals")["Country Name"])
+        hidden = {"Tonga", "Grenada", "Japan", "France"}  # left out of this chart on purpose
+        per = per[per["Country Name"].isin(top_ratio | top_medals) & ~per["Country Name"].isin(hidden)].copy()
+        per["Group"] = np.select([per["Country Name"].isin(top_ratio & top_medals),
+                                per["Country Name"].isin(top_ratio)],
+                                ["Both", "Highest ratio"], "Most medals")
+
+        # 95% exact Poisson interval for the medal count, divided by GDP like the ratio itself.
+        # Few medals = wide interval, so small countries with a high ratio show how uncertain it is.
+        k = per.Medals
+        per["Low"] = np.where(k > 0, stats.chi2.ppf(0.025, 2 * k) / 2, 0) / (per.GDP_bn / 100)
+        per["High"] = stats.chi2.ppf(0.975, 2 * (k + 1)) / 2 / (per.GDP_bn / 100)
+
+        # Each country's best sport and its share of their medals (hover only). Medals are de-duplicated
+        # the same way as the medal table (a team win counts once), using only the Games in the ratio.
+        m = (athletes.dropna(subset=["Medal"]).drop_duplicates(["NOC", "Games", "Event", "Medal"])
+            .merge(both[["Country Name", "Year", "Season"]], on=["Country Name", "Year", "Season"]))
+        by_sport = (m[m["Country Name"].isin(per["Country Name"])]
+                    .groupby(["Country Name", "Sport"]).size().rename("n").reset_index())
+        best = by_sport.sort_values("n", ascending=False).drop_duplicates("Country Name")
+        best["Share"] = best.n / best["Country Name"].map(by_sport.groupby("Country Name").n.sum())
+        per = per.merge(best[["Country Name", "Sport", "Share"]], on="Country Name", how="left")
+        per = per.sort_values("Ratio", ascending=False)
+
+        hover = ("<b>%{y}</b> (%{fullData.name})<br>Medals per $100 billion of GDP: %{x:,.1f}"
+                "<br>95% interval: %{customdata[0]:,.1f} – %{customdata[1]:,.1f}"
+                "<br>Medals: %{customdata[2]:,.0f}"
+                "<br>Top sport: %{customdata[3]} (%{customdata[4]:.0%} of medals)<extra></extra>")
+        fig = go.Figure()
+        for group, color in [("Highest ratio", COLORS[0]), ("Most medals", COLORS[1]), ("Both", COLORS[2])]:
+            g = per[per.Group == group]
+            if g.empty:
+                continue
+            fig.add_trace(go.Scatter(
+                x=g.Ratio, y=g["Country Name"], mode="markers", name=group,
+                marker={"color": color, "size": 8, "line": {"width": 1, "color": "white"}},
+                error_x={"type": "data", "symmetric": False, "array": g.High - g.Ratio,
+                        "arrayminus": g.Ratio - g.Low, "color": color, "thickness": 1.5, "width": 4},
+                customdata=g[["Low", "High", "Medals", "Sport", "Share"]], hovertemplate=hover))
+        fig.update_layout(height=380, margin={"t": 10, "b": 10}, legend={"orientation": "h", "y": 1.06},
+                        xaxis={"type": "log", "title": "Medals per $100 billion of GDP (log scale)"},
+                        yaxis={"categoryorder": "array", "categoryarray": per["Country Name"].tolist(),
+                                "autorange": "reversed", "title": ""})
         show(fig)
-        st.caption("Yearly GDP for the 8 Olympic countries with the highest median GDP in the selected years.")
-
-with right:
-    st.subheader("Which countries have the most medals")
-    # Uses the medal table (already filtered by season and years), not the GDP table
-    order = totals.nlargest(8, "Medals")["Country Name"].tolist()
-    top = (medals[medals["Country Name"].isin(order)]
-        .groupby(["Country Name", "Year"], as_index=False).Medals.sum()  # Summer + Winter in the same year
-        .sort_values("Year"))
-    top["Total"] = top.groupby("Country Name").Medals.cumsum()  # running total since the start of the range
-    fig = px.line(top, x="Year", y="Total", color="Country Name", markers=True,
-                category_orders={"Country Name": order},
-                labels={"Total": "Total medals so far", "Country Name": ""})
-    fig.update_traces(line_width=2,
-                    hovertemplate="%{x} %{fullData.name}: %{y:,.0f}<extra></extra>")
-    fig.update_layout(height=450, margin={"t": 20}, hovermode="x unified", yaxis_tickformat=",.0f")
-    show(fig)
-    st.caption("Running total of medals for the 8 countries with the most medals in the selected years, "
-            "counted from the first year in the range.")
-
-
-# ---------------------------------------------------------------- 3 & 5
-
-# ---------------------------------------------------------------- 4
-st.subheader("Which countries have the highest Olympic medal-to-GDP ratio?")
-if not no_gdp():
-    per = both.groupby("Country Name").agg(Medals=("Medals", "sum"), GDP_bn=("GDP_bn", "mean")).reset_index()
-    per["Ratio"] = per.Medals / (per.GDP_bn / 100)
-    per = per.nlargest(10, "Ratio")
-
-    # Each country's best sport and its share of their medals. Medals are de-duplicated the same way
-    # as the medal table (a team win counts once), using only the Games that count towards the ratio.
-    m = (athletes.dropna(subset=["Medal"]).drop_duplicates(["NOC", "Games", "Event", "Medal"])
-         .merge(both[["Country Name", "Year", "Season"]], on=["Country Name", "Year", "Season"]))
-    by_sport = (m[m["Country Name"].isin(per["Country Name"])]
-                .groupby(["Country Name", "Sport"]).size().rename("n").reset_index())
-    best = by_sport.sort_values("n", ascending=False).drop_duplicates("Country Name")
-    best["Share"] = best.n / best["Country Name"].map(by_sport.groupby("Country Name").n.sum())
-    per = per.merge(best[["Country Name", "Sport", "Share"]], on="Country Name", how="left")
-    per["Top part"] = per.Ratio * per.Share.fillna(0)
-
-    # Split each bar into the best sport (coloured, labelled) and all other sports (grey)
-    hover = ("<b>%{y}</b><br>Medals per $100 billion of GDP: %{customdata[2]:,.1f}"
-             "<br>Top sport: %{customdata[0]} (%{customdata[1]:.0%} of medals)"
-             "<br>Medals: %{customdata[3]:,.0f}<extra></extra>")
-    data = per[["Sport", "Share", "Ratio", "Medals"]]
-    fig = go.Figure([
-        go.Bar(y=per["Country Name"], x=per["Top part"], orientation="h", name="Top sport",
-               marker_color=COLORS[0], text=per.Sport + " " + per.Share.map("{:.0%}".format),
-               textposition="inside", insidetextanchor="start", insidetextfont={"color": "white"},
-               customdata=data, hovertemplate=hover),
-        go.Bar(y=per["Country Name"], x=per.Ratio - per["Top part"], orientation="h", name="All other sports",
-               marker_color=GREY, customdata=data, hovertemplate=hover),
-    ])
-    fig.update_layout(barmode="stack", yaxis={"autorange": "reversed"}, height=26 * len(per) + 130,
-                      margin={"t": 20}, xaxis_title="Medals per $100 billion of GDP",
-                      legend={"orientation": "h", "y": 1.08})
-    show(fig)
-    st.caption("Total medals divided by average GDP (in $100 billions). "
-               "High values mean many medals for the size of the economy. "
-               "The coloured part of each bar is the share of medals won in the country's best sport.")
+        st.caption("Blue = the 10 highest "
+                "ratios, orange = the 10 countries with the most medals with a 95% interval from treating "
+                "the medal total as a count: the fewer medals, the less certain the ratio. "
+                "Hover over a dot to see the country's best sport.")
 
 # ---------------------------------------------------------------- 5
-
-st.subheader("How strong is the correlation between total GDP and medals?")
-if not no_gdp() and len(profile) >= 5:
-    k1, k2 = st.columns(2)
-    k1.metric("Rank correlation (Spearman ρ)", f"{stats.spearmanr(profile.GDP_bn, profile['Medals per Games'])[0]:.2f}",
-              help="1 = a bigger economy always means more medals, 0 = no link.")
-    k2.metric("Correlation on log scales (Pearson r)",
-              f"{stats.pearsonr(np.log10(profile.GDP_bn), np.log1p(profile['Medals per Games']))[0]:.2f}",
-              help="How well a straight line fits log GDP vs log medals.")
-    winners = profile[profile.Medals > 0]
-    fig = px.scatter(winners, x="GDP_bn", y="Medals per Games", log_x=True, log_y=True, hover_name="Country Name",
-                     labels={"GDP_bn": "Average GDP (US$ billions, log scale)",
-                             "Medals per Games": "Medals per Games (log scale)"})
-    fig.update_traces(marker={"size": 9, "color": COLORS[0], "opacity": 0.75,
-                              "line": {"width": 1, "color": "white"}},
-                      hovertemplate="<b>%{hovertext}</b><br>GDP: $%{x:,.0f} bn<br>Medals per Games: %{y:.1f}<extra></extra>",
-                      name="Country", showlegend=True)
-    # Least-squares line on log10 GDP vs log10 medals, so it is straight on these log-log axes
-    reg = stats.linregress(np.log10(winners.GDP_bn), np.log10(winners["Medals per Games"]))
-    xs = np.logspace(np.log10(winners.GDP_bn.min()), np.log10(winners.GDP_bn.max()), 50)
-    fig.add_trace(go.Scatter(x=xs, y=10 ** (reg.intercept + reg.slope * np.log10(xs)), mode="lines",
-                             name=f"Regression line (R² = {reg.rvalue ** 2:.2f})",
-                             line={"color": COLORS[1], "width": 2}, hoverinfo="skip"))
-    fig.update_layout(height=450, margin={"t": 20}, xaxis_tickprefix="$", xaxis_tickformat=",.0f",
-                      legend={"orientation": "h", "y": 1.05})
-    show(fig)
-    st.caption(f"The correlations use all {len(profile)} countries with at least 3 Games. The chart shows the "
-               f"{len(winners)} that won at least one medal (a log scale can't show zero). "
-               f"The orange line is a least-squares fit on log scales: a 10× bigger economy goes with about "
-               f"{10 ** reg.slope:.1f}× more medals per Games.")
-elif not both.empty:
-    st.info("Pick a range with at least 3 Games to compare countries.")
+with right:
+    st.subheader("How strong is the correlation between total GDP and medals?")
+    if not no_gdp() and len(profile) >= 5:
+        k1, k2 = st.columns(2)
+        k1.metric("Rank correlation (Spearman ρ)", f"{stats.spearmanr(profile.GDP_bn, profile['Medals per Games'])[0]:.2f}",
+                help="1 = a bigger economy always means more medals, 0 = no link.")
+        k2.metric("Correlation on log scales (Pearson r)",
+                f"{stats.pearsonr(np.log10(profile.GDP_bn), np.log1p(profile['Medals per Games']))[0]:.2f}",
+                help="How well a straight line fits log GDP vs log medals.")
+        winners = profile[profile.Medals > 0]
+        fig = px.scatter(winners, x="GDP_bn", y="Medals per Games", log_x=True, log_y=True, hover_name="Country Name",
+                        labels={"GDP_bn": "Average GDP (US$ billions, log scale)",
+                                "Medals per Games": "Medals per Games (log scale)"})
+        fig.update_traces(marker={"size": 9, "color": COLORS[0], "opacity": 0.75,
+                                "line": {"width": 1, "color": "white"}},
+                        hovertemplate="<b>%{hovertext}</b><br>GDP: $%{x:,.0f} bn<br>Medals per Games: %{y:.1f}<extra></extra>",
+                        name="Country", showlegend=True)
+        # Least-squares line on log10 GDP vs log10 medals, so it is straight on these log-log axes
+        reg = stats.linregress(np.log10(winners.GDP_bn), np.log10(winners["Medals per Games"]))
+        xs = np.logspace(np.log10(winners.GDP_bn.min()), np.log10(winners.GDP_bn.max()), 50)
+        fig.add_trace(go.Scatter(x=xs, y=10 ** (reg.intercept + reg.slope * np.log10(xs)), mode="lines",
+                                name=f"Regression line (R² = {reg.rvalue ** 2:.2f})",
+                                line={"color": COLORS[1], "width": 2}, hoverinfo="skip"))
+        # Shorter than the chart on the left, to leave room for the two metrics above it
+        fig.update_layout(height=300, margin={"t": 10, "b": 10}, xaxis_tickprefix="$", xaxis_tickformat=",.0f",
+                        legend={"orientation": "h", "y": 1.08})
+        show(fig)
+        st.caption(f"The correlations use all {len(profile)} countries with at least 3 Games. The chart shows the "
+                f"{len(winners)} that won at least one medal (a log scale can't show zero). "
+                f"The orange line is a least-squares fit on log scales: a 10× bigger economy goes with about "
+                f"{10 ** reg.slope:.1f}× more medals per Games.")
+    elif not both.empty:
+        st.info("Pick a range with at least 3 Games to compare countries.")
 
 
 # ---------------------------------------------------------------- 6 & 7
@@ -360,17 +395,3 @@ with right:
             st.caption("Each point compares wealth and medals across every country at that Games, "
                     "including countries that won nothing. Higher = wealth matters more.")
 
-# ---------------------------------------------------------------- 8
-st.subheader("Where in the world are medals concentrated?")
-world = totals.assign(Code=totals["Country Name"].map(country_codes())).dropna(subset=["Code"])
-world = world[world.Medals > 0].assign(Log=lambda t: np.log10(t.Medals))
-fig = px.choropleth(world, locations="Code", color="Log", hover_name="Country Name",
-                    custom_data=["Medals"], color_continuous_scale="Blues")
-fig.update_traces(hovertemplate="<b>%{hovertext}</b><br>%{customdata[0]:,.0f} medals<extra></extra>")
-ticks = [v for v in [1, 10, 100, 1000, 10000] if v <= world.Medals.max()]
-fig.update_coloraxes(colorbar={"title": "Medals", "tickvals": np.log10(ticks),
-                               "ticktext": [f"{v:,}" for v in ticks]})
-fig.update_geos(showframe=False, projection_type="natural earth", showcountries=True, countrycolor="white")
-fig.update_layout(height=480, margin={"t": 10, "b": 10, "l": 0, "r": 0})
-show(fig)
-st.caption("Colour uses a log scale so smaller medal winners stay visible next to the USA. Blank = no medals.")
