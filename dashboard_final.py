@@ -304,8 +304,14 @@ with left:
                 error_x={"type": "data", "symmetric": False, "array": g.High - g.Ratio,
                         "arrayminus": g.Ratio - g.Low, "color": color, "thickness": 1.5, "width": 4},
                 customdata=g[["Low", "High", "Medals", "Sport", "Share"]], hovertemplate=hover))
-        fig.update_layout(height=380, margin={"t": 10, "b": 10}, legend={"orientation": "h", "y": 1.06},
-                        xaxis={"type": "log", "title": "Medals per $100 billion of GDP (log scale)"},
+            # Ratio value written just past the end of each interval line
+            fig.add_trace(go.Scatter(
+                x=g.High, y=g["Country Name"], mode="text",
+                text=g.Ratio.map("{:,.0f}".format), textposition="middle right",
+                textfont={"color": color, "size": 11}, cliponaxis=False, showlegend=False, hoverinfo="skip"))
+        fig.update_layout(height=380, margin={"t": 10, "b": 10, "r": 45}, legend={"orientation": "h", "y": 1.06},
+                        xaxis={"type": "linear", "rangemode": "tozero", "tickformat": ",.0f",
+                               "title": "Medals per $100 billion of GDP"},
                         yaxis={"categoryorder": "array", "categoryarray": per["Country Name"].tolist(),
                                 "autorange": "reversed", "title": ""})
         show(fig)
