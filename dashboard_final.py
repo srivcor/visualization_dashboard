@@ -304,11 +304,11 @@ with left:
                 error_x={"type": "data", "symmetric": False, "array": g.High - g.Ratio,
                         "arrayminus": g.Ratio - g.Low, "color": color, "thickness": 1.5, "width": 4},
                 customdata=g[["Low", "High", "Medals", "Sport", "Share"]], hovertemplate=hover))
-            # Ratio value written just past the end of each interval line
-            fig.add_trace(go.Scatter(
-                x=g.High, y=g["Country Name"], mode="text",
-                text=g.Ratio.map("{:,.0f}".format), textposition="middle right",
-                textfont={"color": color, "size": 11}, cliponaxis=False, showlegend=False, hoverinfo="skip"))
+            # Ratio value written just past the end of each interval line, with a fixed gap in pixels
+            for country, high, ratio in zip(g["Country Name"], g.High, g.Ratio):
+                fig.add_annotation(x=high, y=country, text=f"{ratio:,.0f}", showarrow=False,
+                                   xanchor="left", xshift=6, font={"color": color, "size": 11},
+                                   bgcolor="rgba(255,255,255,0.8)", borderpad=1)
         fig.update_layout(height=380, margin={"t": 10, "b": 10, "r": 45}, legend={"orientation": "h", "y": 1.06},
                         xaxis={"type": "linear", "rangemode": "tozero", "tickformat": ",.0f",
                                "title": "Medals per $100 billion of GDP"},
